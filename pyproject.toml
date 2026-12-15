@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unleash-studio"
+version = "0.1.0"
+description = "One laptop-side app to connect, deploy and control a Unitree Go2"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.7",
+    "PySide6-Addons>=6.7",  # QtWebEngine
+    "PyYAML",
+]
+
+[project.scripts]
+unleash-studio = "unleash_studio.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["unleash_studio*"]

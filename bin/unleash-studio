@@ -1,0 +1,41 @@
+#!/bin/sh
+# UnLeash Studio launcher.
+#
+#   unleash-studio                 the app (connect, deploy, control — one window)
+#   unleash-studio preflight [IP]  headless reachability check
+#   unleash-studio install-desktop add it to the desktop's app menu
+#
+# Needs a Python with PySide6 + QtWebEngine. Override with UNLEASH_STUDIO_PYTHON.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+
+py=${UNLEASH_STUDIO_PYTHON:-}
+if [ -z "$py" ]; then
+    # Prefer an env known to have PySide6 + QtWebEngine.
+    for base in "${CONDA_BASE:-}" "$HOME/miniconda3" "$HOME/miniforge3" "$HOME/anaconda3"; do
+        for env in unleash-studio kineticai-humanoid; do
+            cand="$base/envs/$env/bin/python"
+            [ -n "$base" ] && [ -x "$cand" ] && { py="$cand"; break 2; }
+        done
+    done
+fi
+[ -n "$py" ] || py=python3
+
+if [ "${1:-}" = "install-desktop" ]; then
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$apps"
+    cat >"$apps/unleash-studio.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=UnLeash Studio
+Comment=Connect, deploy and control a Unitree Go2 from one window
+Exec=$root/bin/unleash-studio
+Terminal=false
+Categories=Science;Engineering;Utility;
+EOF
+    echo "Installed $apps/unleash-studio.desktop"
+    exit 0
+fi
+
+export PYTHONPATH="$root/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$py" -m unleash_studio "$@"

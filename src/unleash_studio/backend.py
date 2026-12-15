@@ -1,0 +1,186 @@
+"""Backend: discovery, AES-key fetch, dashboard probing, and optional deploy.
+
+No Qt here. The normal Connect path needs no password at all: SSH key auth
+(ssh-copy-id) is set up once, so we read the robot's AES key over SSH silently
+and open the Control UI. Deploy-over-SSH (updating the robot's firmware tools)
+is a separate, optional action and is the only thing that may need a password,
+fed through our AskpassServer so nothing prompts on a terminal.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from .askpass import AskpassServer
+
+_HEX = set("0123456789abcdefABCDEF")
+
+
+def reachable(host: str, port: int, timeout: float = 3.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+@dataclass
+class ConnectSpec:
+    robot_ip: str
+    robot_sn: str = ""
+    robot_user: str = "root"
+    robot_dir: str = "/root/unitree_dev/uniretee_firmware_tools"
+    firmware_tools_path: str = ""
+    ssh_port: int = 22
+    dashboard_ports: tuple = (8080, 8443)   # service default is 8080; probe both
+    signaling_port: int = 9991
+    aes_key: str = ""
+
+    @property
+    def robot(self) -> str:
+        return f"{self.robot_user}@{self.robot_ip}"
+
+
+def _ssh_base(spec: ConnectSpec, batch: bool, timeout: int) -> List[str]:
+    cmd = ["ssh"]
+    if batch:
+        cmd += ["-o", "BatchMode=yes"]
+    cmd += ["-o", "StrictHostKeyChecking=accept-new",
+            "-o", f"ConnectTimeout={timeout}",
+            "-p", str(spec.ssh_port), spec.robot]
+    return cmd
+
+
+def valid_aes_key(key: str) -> bool:
+    key = (key or "").strip()
+    return len(key) == 32 and all(c in _HEX for c in key)
+
+
+def fetch_aes_key(spec: ConnectSpec, timeout: int = 8) -> str:
+    """Read the robot's WebRTC AES key (/unitree/etc/key/aes_key.bin) over SSH
+    using key auth. Returns the 32-char hex key, or '' if it can't (e.g. key
+    auth not set up) — in which case the Control UI falls back to prompting."""
+    read = ("xxd -p -c 32 /unitree/etc/key/aes_key.bin 2>/dev/null "
+            "|| od -An -tx1 /unitree/etc/key/aes_key.bin 2>/dev/null | tr -d ' \\n'")
+    cmd = _ssh_base(spec, batch=True, timeout=timeout) + [read]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    except (subprocess.SubprocessError, OSError):
+        return ""
+    key = (out.stdout or "").strip().replace("\n", "").replace("\r", "")
+    return key.lower() if valid_aes_key(key) else ""
+
+
+def control_ui_url(spec: ConnectSpec, timeout: float = 3.0) -> Optional[str]:
+    """If the dashboard is already up, return the Control-UI URL to embed."""
+    for port in spec.dashboard_ports:
+        if reachable(spec.robot_ip, port, timeout=timeout):
+            return f"http://{spec.robot_ip}:{port}/control-ui/"
+    return None
+
+
+def dashboard_url(spec: ConnectSpec, timeout: float = 3.0) -> Optional[str]:
+    """The firmware-tools dashboard (full UI, needs login) if it is up."""
+    for port in spec.dashboard_ports:
+        if reachable(spec.robot_ip, port, timeout=timeout):
+            return f"http://{spec.robot_ip}:{port}/"
+    return None
+
+
+class Deployer:
+    """Runs deploy.sh --run over SSH (the optional 'Update robot' action).
+
+    The password (if any) lives only here, in memory. With SSH key auth set up,
+    no password is needed and this just works.
+    """
+
+    def __init__(self, spec: ConnectSpec,
+                 log: Optional[Callable[[str], None]] = None,
+                 state: Optional[Callable[[str], None]] = None):
+        self.spec = spec
+        self._log = log or (lambda s: None)
+        self._state = state or (lambda s: None)
+        self._password: Optional[str] = None
+        self._askpass: Optional[AskpassServer] = None
+        self._thread: Optional[threading.Thread] = None
+        self.cancelled = False
+
+    def set_password(self, pw: Optional[str]) -> None:
+        self._password = pw or None
+
+    def _get_password(self) -> Optional[str]:
+        return None if self.cancelled else self._password
+
+    def preflight(self) -> List[str]:
+        out: List[str] = []
+        fw = Path(self.spec.firmware_tools_path)
+        if not (fw / "deploy.sh").exists():
+            out.append(f"No deploy.sh under {fw}. Set the firmware-tools path to your "
+                       f"unitree_firmware_tools checkout.")
+        if not shutil.which("ssh"):
+            out.append("ssh is not installed on this laptop.")
+        if not reachable(self.spec.robot_ip, self.spec.ssh_port, timeout=4.0):
+            out.append(f"Can't reach SSH on {self.spec.robot_ip}:{self.spec.ssh_port}.")
+        return out
+
+    def deploy_async(self, on_done: Callable[[bool, str], None]) -> None:
+        self._thread = threading.Thread(
+            target=self._deploy, args=(on_done,), daemon=True, name="unleash-deploy")
+        self._thread.start()
+
+    def _deploy(self, on_done: Callable[[bool, str], None]) -> None:
+        try:
+            self._state("deploying")
+            self._askpass = AskpassServer(
+                self._get_password,
+                on_prompt=lambda p: self._log("[ssh] answering password prompt"))
+            self._askpass.start()
+            rc = self._run_deploy()
+            if rc != 0:
+                self._state("error")
+                on_done(False, f"Deploy failed (exit {rc}). See the log above.")
+                return
+            self._state("ready")
+            on_done(True, "Deploy complete.")
+        except Exception as e:  # noqa: BLE001 - surface anything to the UI
+            self._state("error")
+            on_done(False, f"{type(e).__name__}: {e}")
+        finally:
+            if self._askpass:
+                self._askpass.stop()
+                self._askpass = None
+
+    def _run_deploy(self) -> int:
+        env = dict(os.environ)
+        env.update(self._askpass.env())
+        env["ROBOT"] = self.spec.robot
+        env["ROBOT_DIR"] = self.spec.robot_dir
+        env["SSH_PORT"] = str(self.spec.ssh_port)
+        env["GIT_SSH_COMMAND"] = "ssh -o StrictHostKeyChecking=accept-new"
+        deploy = str(Path(self.spec.firmware_tools_path) / "deploy.sh")
+        cmd = ["setsid", "-w", "bash", deploy, "--run"]
+        if not shutil.which("setsid"):
+            cmd = ["bash", deploy, "--run"]
+        self._log(f"$ ROBOT={self.spec.robot} ROBOT_DIR={self.spec.robot_dir} bash deploy.sh --run")
+        proc = subprocess.Popen(
+            cmd, cwd=self.spec.firmware_tools_path, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True, bufsize=1)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if self.cancelled:
+                proc.terminate()
+                break
+            self._log(line.rstrip("\n"))
+        return proc.wait()
+
+    def cancel(self) -> None:
+        self.cancelled = True
