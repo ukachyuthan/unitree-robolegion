@@ -14,6 +14,8 @@ out of sight.
 >   UI this app embeds: driving, LiDAR, WebRTC).
 > - **[UnLeash Lite](https://github.com/a-bissell/UnLeash-Lite)** — **Alex Bissell**
 >   — for the Go2 jailbreak that this entire workflow depends on.
+> - **[go2-webrtc](https://github.com/tfoldi/go2-webrtc)** — **Tamás Földi (tfoldi)**
+>   — for the foundational Go2 WebRTC reverse-engineering.
 > - **Bin4ry, h0stile, and legion1581** — for the security research that made any of
 >   this possible.
 >
