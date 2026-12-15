@@ -12,7 +12,7 @@ from .main_window import MainWindow
 
 def run() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("UnLeash Studio")
+    app.setApplicationName("Unitree RoboLegion")
     app.setStyleSheet(STYLESHEET)
 
     holder: dict = {}

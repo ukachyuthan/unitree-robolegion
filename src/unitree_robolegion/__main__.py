@@ -1,9 +1,9 @@
-"""`python -m unleash_studio` — launch the app, or run a headless helper.
+"""`python -m unitree_robolegion` — launch the app, or run a headless helper.
 
-  python -m unleash_studio                 # the app (GUI)
-  python -m unleash_studio discover        # scan the LAN for robots, print them
-  python -m unleash_studio aeskey IP       # read a robot's AES key over SSH
-  python -m unleash_studio preflight IP    # check deploy prerequisites
+  python -m unitree_robolegion                 # the app (GUI)
+  python -m unitree_robolegion discover        # scan the LAN for robots, print them
+  python -m unitree_robolegion aeskey IP       # read a robot's AES key over SSH
+  python -m unitree_robolegion preflight IP    # check deploy prerequisites
 """
 from __future__ import annotations
 

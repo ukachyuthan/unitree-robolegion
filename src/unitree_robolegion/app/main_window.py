@@ -31,7 +31,7 @@ class MainWindow(QWidget):
 
     def __init__(self, spec: ConnectSpec, password: str):
         super().__init__()
-        self.setWindowTitle(f"UnLeash Studio — {spec.robot_ip}")
+        self.setWindowTitle(f"Unitree RoboLegion — {spec.robot_ip}")
         self.resize(1200, 820)
         self.spec = spec
         self._password = password or ""
@@ -55,7 +55,7 @@ class MainWindow(QWidget):
         bar.setObjectName("panel")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(14, 8, 14, 8)
-        bl.addWidget(QLabel("UnLeash Studio"))
+        bl.addWidget(QLabel("Unitree RoboLegion"))
         bl.addStretch(1)
         self.status = QLabel("Connecting…")
         self.status.setObjectName("muted")
@@ -137,7 +137,7 @@ class MainWindow(QWidget):
         up the IP + AES key and auto-connects. Runs at document creation, before
         the bundle's own scripts."""
         scripts = self.web.page().scripts()
-        for existing in list(scripts.find("unleash-inject")):
+        for existing in list(scripts.find("robolegion-inject")):
             scripts.remove(existing)
         cfg = {
             "ip": self.spec.robot_ip,
@@ -146,7 +146,7 @@ class MainWindow(QWidget):
             "autoConnect": bool(auto_connect),
         }
         s = QWebEngineScript()
-        s.setName("unleash-inject")
+        s.setName("robolegion-inject")
         s.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
         s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         s.setRunsOnSubFrames(True)

@@ -1,4 +1,4 @@
-"""Settings, kept in ~/.config/unleash-studio/config.yaml (readable only by you).
+"""Settings, kept in ~/.config/unitree-robolegion/config.yaml (readable only by you).
 
 The robot PASSWORD is never written here. It lives only in memory for the life of
 the process (see Orchestrator). We persist the address, user, install dir and the
@@ -16,7 +16,7 @@ try:
 except Exception:  # pragma: no cover - yaml is a dependency but degrade gracefully
     yaml = None
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "unleash-studio"
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "unitree-robolegion"
 CONFIG_PATH = CONFIG_DIR / "config.yaml"
 
 DEFAULTS: Dict[str, Any] = {

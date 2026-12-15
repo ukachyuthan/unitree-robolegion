@@ -26,7 +26,7 @@ class ConnectWindow(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("UnLeash Studio — Connect")
+        self.setWindowTitle("Unitree RoboLegion — Connect")
         self.setMinimumWidth(600)
         self._settings = config.load_settings()
         self._robots: List[Robot] = []
@@ -40,7 +40,7 @@ class ConnectWindow(QWidget):
         root.setContentsMargins(28, 28, 28, 28)
         root.setSpacing(14)
 
-        title = QLabel("UnLeash Studio")
+        title = QLabel("Unitree RoboLegion")
         title.setObjectName("title")
         sub = QLabel("Find your Unitree Go2 and connect — everything else runs in the background.")
         sub.setObjectName("muted")

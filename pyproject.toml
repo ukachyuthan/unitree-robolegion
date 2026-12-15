@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "unleash-studio"
+name = "unitree-robolegion"
 version = "0.1.0"
 description = "One laptop-side app to connect, deploy and control a Unitree Go2"
 readme = "README.md"
@@ -15,8 +15,8 @@ dependencies = [
 ]
 
 [project.scripts]
-unleash-studio = "unleash_studio.__main__:main"
+unitree-robolegion = "unitree_robolegion.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["unleash_studio*"]
+include = ["unitree_robolegion*"]

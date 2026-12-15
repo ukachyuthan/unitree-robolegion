@@ -1,11 +1,11 @@
-# UnLeash Studio
+# Unitree RoboLegion
 
 One window on your laptop to **connect and control** a Unitree Go2. Press
 **Connect** — the app finds the robot on your network, brings up its Control UI,
 and you drive. No IP to type, no WebRTC key to paste, SSH stays out of sight.
 
 ```
-┌──────────────── UnLeash Studio (this laptop) ─────────────────┐
+┌──────────────── Unitree RoboLegion (this laptop) ─────────────────┐
 │  Connect window:  scans the LAN, pick your robot (or type IP)  │
 │         │                                                      │
 │         ▼  (background, no terminal)                           │
@@ -32,23 +32,23 @@ You only deal with **settings and controls**. Everything else is automatic.
 
 ## Prerequisites
 - The robot is **already jailbroken (root + SSH)** and running `unitree_firmware_tools`
-  (served on `:8080`). UnLeash Studio drives it; it does not jailbreak it.
+  (served on `:8080`). Unitree RoboLegion drives it; it does not jailbreak it.
 - **SSH key auth** to the robot (`ssh-copy-id root@<robot>`) — enables the no-password,
   no-key-prompt flow. Without it, the Control UI will ask for the key once, and
   "Update robot" will ask for the password.
 - For "Update robot": your `unitree_firmware_tools` checkout on this laptop (carries
   `deploy.sh` and the built Control UI). Set its path under **Advanced**.
 - A Python with **PySide6 + QtWebEngine**. The launcher auto-finds the
-  `unleash-studio` or `kineticai-humanoid` conda env; override with
-  `UNLEASH_STUDIO_PYTHON`.
+  `unitree-robolegion` or `kineticai-humanoid` conda env; override with
+  `ROBOLEGION_PYTHON`.
 
 ## Run
 ```bash
-bin/unleash-studio                  # the app
-bin/unleash-studio install-desktop  # add to the app menu
-bin/unleash-studio discover         # headless: list robots on the LAN
-bin/unleash-studio aeskey <IP>      # headless: read a robot's AES key over SSH
-bin/unleash-studio preflight <IP>   # headless: check deploy prerequisites
+bin/unitree-robolegion                  # the app
+bin/unitree-robolegion install-desktop  # add to the app menu
+bin/unitree-robolegion discover         # headless: list robots on the LAN
+bin/unitree-robolegion aeskey <IP>      # headless: read a robot's AES key over SSH
+bin/unitree-robolegion preflight <IP>   # headless: check deploy prerequisites
 ```
 
 On the connect screen: the app auto-scans; pick your robot (or type an IP) and press

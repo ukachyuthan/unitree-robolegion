@@ -1,4 +1,4 @@
-# AGENTS.md — unleash-studio
+# AGENTS.md — unitree-robolegion
 
 A desktop app (PySide6 + QtWebEngine) that connects to a Unitree Go2 and drives it
 in one window. Goal: **press Connect → it finds the robot, brings up the Control UI,
@@ -19,13 +19,13 @@ empty repo on GitHub, then `git remote add origin <url>` and push (no `gh` CLI h
 4. **Deploy is optional** — the "Update robot" button runs `deploy.sh --run` over SSH
    (`backend.Deployer`), the only thing that might need a password.
 
-## Modules (`src/unleash_studio/`)
+## Modules (`src/unitree_robolegion/`)
 - `discover.py` — multicast scan → `[Robot(sn, ip)]`. Joins/sends on every local IPv4.
 - `backend.py` — `ConnectSpec`, `fetch_aes_key`, `control_ui_url`/`dashboard_url`
   (probe :8080/:8443), `Deployer` (optional deploy; password in-memory only).
 - `askpass.py` — `SSH_ASKPASS` unix-socket helper so `deploy.sh`'s ssh never prompts
   on a tty; feeds the in-memory password. Cancel sentinel `\x00CANCEL\x00`.
-- `config.py` — settings in `~/.config/unleash-studio/config.yaml` (0600).
+- `config.py` — settings in `~/.config/unitree-robolegion/config.yaml` (0600).
   `PERSIST_KEYS` **excludes password** by design. Default robot_dir is the robot's
   real install path `/root/unitree_dev/uniretee_firmware_tools`.
 - `app/connect_window.py` — auto-scans on open, pick-a-robot combo + manual IP,
@@ -37,18 +37,18 @@ empty repo on GitHub, then `git remote add origin <url>` and push (no `gh` CLI h
 ## Run / test
 Needs a Python with PySide6 + QtWebEngine (here:
 `~/miniconda3/envs/kineticai-humanoid/bin/python`, PySide6 6.7.3). The launcher
-auto-finds it; override with `UNLEASH_STUDIO_PYTHON`.
+auto-finds it; override with `ROBOLEGION_PYTHON`.
 ```
-bin/unleash-studio                  # the app
-bin/unleash-studio install-desktop  # add to the app menu
-python -m unleash_studio discover   # headless: list robots on the LAN
-python -m unleash_studio aeskey IP  # headless: read a robot's AES key over SSH
-python -m unleash_studio preflight IP
+bin/unitree-robolegion                  # the app
+bin/unitree-robolegion install-desktop  # add to the app menu
+python -m unitree_robolegion discover   # headless: list robots on the LAN
+python -m unitree_robolegion aeskey IP  # headless: read a robot's AES key over SSH
+python -m unitree_robolegion preflight IP
 ```
 Offscreen GUI smoke test: set `QT_QPA_PLATFORM=offscreen` and
 `QTWEBENGINE_CHROMIUM_FLAGS="--no-sandbox --disable-gpu"`, stub `backend.fetch_aes_key`
 and `backend.control_ui_url`, build `ConnectWindow`/`MainWindow`, and assert the
-`unleash-inject` script carries the IP + AES key + `"autoConnect": true`.
+`robolegion-inject` script carries the IP + AES key + `"autoConnect": true`.
 
 ## Security
 - The robot root password is **never persisted** — in memory for the process only,
