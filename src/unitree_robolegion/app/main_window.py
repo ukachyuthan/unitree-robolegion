@@ -19,6 +19,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from .. import backend
 from ..backend import ConnectSpec, Deployer
+from .camera_overlay import CameraOverlay
 
 
 class MainWindow(QWidget):
@@ -65,6 +66,11 @@ class MainWindow(QWidget):
         self.controls_b.setObjectName("ghost")
         self.controls_b.clicked.connect(self._load_control_ui_current)
         self.controls_b.setEnabled(False)
+        self.cam_b = QPushButton("Camera")
+        self.cam_b.setObjectName("ghost")
+        self.cam_b.setCheckable(True)
+        self.cam_b.clicked.connect(self._toggle_camera)
+        self.cam_b.setEnabled(False)
         self.dash_b = QPushButton("Full dashboard")
         self.dash_b.setObjectName("ghost")
         self.dash_b.clicked.connect(self._load_full_dashboard)
@@ -72,7 +78,7 @@ class MainWindow(QWidget):
         self.update_b = QPushButton("Update robot")
         self.update_b.setObjectName("ghost")
         self.update_b.clicked.connect(self._update_robot)
-        for b in (self.controls_b, self.dash_b, self.update_b):
+        for b in (self.controls_b, self.cam_b, self.dash_b, self.update_b):
             bl.addWidget(b)
         root.addWidget(bar)
 
@@ -94,7 +100,14 @@ class MainWindow(QWidget):
         # Page 1: embedded web view (control UI / dashboard)
         self.web = QWebEngineView()
         self.web.page().featurePermissionRequested.connect(self._grant_feature)
+        self.web.loadFinished.connect(self._on_web_loaded)
         self.stack.addWidget(self.web)
+
+        # Native camera overlay (H.264 RTSP) floated over the web view, since
+        # QtWebEngine can't decode the robot's H.264 WebRTC video track.
+        self.camera = CameraOverlay(self, self.spec.rtsp_url)
+        self.camera.closed.connect(lambda: self.cam_b.setChecked(False))
+        self._camera_shown_once = False
 
     def _grant_feature(self, origin, feature) -> None:
         # The robot's video/audio arrive as remote WebRTC tracks, but the UI may
@@ -109,6 +122,20 @@ class MainWindow(QWidget):
 
     def _bringup_worker(self) -> None:
         try:
+            self._status_sig.emit("Reading robot info over SSH…")
+            # The Control UI caches the AES key per serial number and only looks
+            # it up when a SN is known, so without the real SN the data2=3
+            # handshake prompts '(unknown SN)' even with the key in hand. When
+            # discovery didn't carry one (subnet-scan fallback), read it here.
+            if not self.spec.robot_sn:
+                sn = backend.fetch_sn(self.spec)
+                if sn:
+                    self.spec.robot_sn = sn
+                    self._log_sig.emit(f"  ✓ Serial number: {sn}")
+                else:
+                    self._log_sig.emit("  • Couldn't read the serial number over SSH; "
+                                       "the Control UI may ask for the key once.")
+
             self._status_sig.emit("Reading key over SSH…")
             self._log_sig.emit("Fetching the robot's AES key over SSH (key auth)…")
             key = backend.fetch_aes_key(self.spec)
@@ -150,7 +177,17 @@ class MainWindow(QWidget):
         s.setInjectionPoint(QWebEngineScript.InjectionPoint.DocumentCreation)
         s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
         s.setRunsOnSubFrames(True)
-        s.setSourceCode("window.__UNLEASH__ = %s;" % json.dumps(cfg))
+        # Also hide the Control UI's in-page camera bubble: QtWebEngine can't
+        # decode the H.264 track so it only ever shows noise here, and we supply
+        # a working camera via the native overlay instead.
+        src = (
+            "window.__UNLEASH__ = %s;\n"
+            "(function(){var css='.pip-camera{display:none !important;}';"
+            "function add(){var s=document.createElement('style');"
+            "s.textContent=css;(document.head||document.documentElement).appendChild(s);}"
+            "if(document.head){add();}else{document.addEventListener('DOMContentLoaded',add);}})();"
+        ) % json.dumps(cfg)
+        s.setSourceCode(src)
         scripts.insert(s)
 
     def _load_control_ui(self, url: str) -> None:
@@ -159,8 +196,27 @@ class MainWindow(QWidget):
         self.stack.setCurrentIndex(1)
         self.status.setText("Connected")
         self.controls_b.setEnabled(True)
+        self.cam_b.setEnabled(True)
         self.dash_b.setEnabled(True)
         self._control_ui_url = url
+        # Bring the camera up automatically the first time, so video is there
+        # without the user hunting for it (the web bubble can't show H.264).
+        if not self._camera_shown_once:
+            self._camera_shown_once = True
+            self.cam_b.setChecked(True)
+            self.camera.show_stream()
+
+    def _toggle_camera(self, checked: bool) -> None:
+        if checked:
+            self.camera.show_stream()
+        else:
+            self.camera.hide_stream()
+
+    def _on_web_loaded(self, _ok: bool) -> None:
+        # The web view (re)creates its native surface on load; keep the camera
+        # overlay stacked above it.
+        if self.camera.isVisible():
+            self.camera.raise_()
 
     def _load_control_ui_current(self) -> None:
         url = getattr(self, "_control_ui_url", None) or backend.control_ui_url(self.spec)
@@ -174,6 +230,14 @@ class MainWindow(QWidget):
             self._install_injection(auto_connect=False)
             self.web.setUrl(QUrl(url))
             self.stack.setCurrentIndex(1)
+            # The settings UI isn't a driving view; put the camera away.
+            self.cam_b.setChecked(False)
+            self.camera.hide_stream()
+
+    def resizeEvent(self, e):  # noqa: N802 - Qt signature
+        super().resizeEvent(e)
+        if self.camera.isVisible():
+            self.camera._reposition()
 
     def _on_fail(self, detail: str) -> None:
         self._append_log(f"FAILED: {detail}")
@@ -198,6 +262,8 @@ class MainWindow(QWidget):
         self.stack.setCurrentIndex(0)
         self.status.setText("Updating robot…")
         self.update_b.setEnabled(False)
+        self.cam_b.setChecked(False)
+        self.camera.hide_stream()
         self._deployer = Deployer(self.spec, log=self._log_sig.emit,
                                   state=self._status_sig.emit)
         self._deployer.set_password(self._password)
@@ -225,4 +291,7 @@ class MainWindow(QWidget):
         dep = getattr(self, "_deployer", None)
         if dep:
             dep.cancel()
+        cam = getattr(self, "camera", None)
+        if cam:
+            cam.hide_stream()
         super().closeEvent(event)

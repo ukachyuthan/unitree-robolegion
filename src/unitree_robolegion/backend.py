@@ -42,11 +42,20 @@ class ConnectSpec:
     ssh_port: int = 22
     dashboard_ports: tuple = (8080, 8443)   # service default is 8080; probe both
     signaling_port: int = 9991
+    rtsp_port: int = 8551                    # go2_videohub_rtsp_server
+    camera_path: str = "/video"             # mount point the RTSP server exposes
     aes_key: str = ""
 
     @property
     def robot(self) -> str:
         return f"{self.robot_user}@{self.robot_ip}"
+
+    @property
+    def rtsp_url(self) -> str:
+        """The robot's H.264 camera stream. QtWebEngine can't decode H.264, so
+        the Control UI's in-page video stays blank; QtMultimedia's FFmpeg backend
+        can, so RoboLegion plays this stream in a native overlay instead."""
+        return f"rtsp://{self.robot_ip}:{self.rtsp_port}{self.camera_path}"
 
 
 def _ssh_base(spec: ConnectSpec, batch: bool, timeout: int) -> List[str]:
@@ -77,6 +86,27 @@ def fetch_aes_key(spec: ConnectSpec, timeout: int = 8) -> str:
         return ""
     key = (out.stdout or "").strip().replace("\n", "").replace("\r", "")
     return key.lower() if valid_aes_key(key) else ""
+
+
+def fetch_sn(spec: ConnectSpec, timeout: int = 8) -> str:
+    """Read the robot's serial number (/unitree/robot/basic/code) over SSH.
+
+    The Control UI caches the AES key per SN and only looks it up when a SN is
+    known (`sn ? getCachedAesKey(sn) : null`), so a correct SN is what makes the
+    data2=3 handshake silent instead of prompting '(unknown SN)'. Returns '' if
+    it can't read it (e.g. key auth not set up)."""
+    read = ("cat /unitree/robot/basic/code 2>/dev/null "
+            "|| sudo cat /unitree/robot/basic/code 2>/dev/null")
+    cmd = _ssh_base(spec, batch=True, timeout=timeout) + [read]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+    except (subprocess.SubprocessError, OSError):
+        return ""
+    sn = (out.stdout or "").strip().split("\n")[0].strip()
+    # SNs are short alphanumeric codes; guard against error text leaking through.
+    if sn and len(sn) <= 32 and all(c.isalnum() for c in sn):
+        return sn
+    return ""
 
 
 def control_ui_url(spec: ConnectSpec, timeout: float = 3.0) -> Optional[str]:

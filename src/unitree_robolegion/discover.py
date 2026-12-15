@@ -15,16 +15,23 @@ No SSH or prior IP is needed to run this.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import socket
 import struct
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 QUERY_PORT = 10131
 RECV_PORT = 10134
 GROUPS = ["231.1.1.1", "231.1.1.2", "239.255.1.1"]
+
+# The firmware-tools dashboard answers on this port and tags every response with
+# a `Server: fwtools/...` header — a reliable, cheap fingerprint for a scan.
+DASHBOARD_PORT = 8080
+_FWTOOLS_MARK = b"fwtools"
 
 
 @dataclass
@@ -34,7 +41,7 @@ class Robot:
 
     @property
     def label(self) -> str:
-        return f"{self.sn}  ({self.ip})"
+        return f"{self.sn or 'Unitree Go2'}  ({self.ip})"
 
 
 def _local_ipv4_addresses() -> List[str]:
@@ -141,3 +148,95 @@ def discover(timeout: float = 3.0, sn: str = "") -> List[Robot]:
                 pass
         recv.close()
     return list(found.values())
+
+
+# --- fingerprint scan (fallback for networks that block multicast) ----------
+
+def is_fwtools_host(ip: str, port: int = DASHBOARD_PORT, timeout: float = 0.5) -> bool:
+    """True if `ip:port` answers as the firmware-tools dashboard.
+
+    Cheap and specific: open the socket, send a bare GET, and look for the
+    `Server: fwtools/...` header in the first bytes of the reply — then bail
+    out without reading the whole page.
+    """
+    try:
+        with socket.create_connection((ip, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b"GET / HTTP/1.0\r\nHost: %s\r\n\r\n" % ip.encode())
+            buf = b""
+            while len(buf) < 512:
+                chunk = s.recv(512 - len(buf))
+                if not chunk:
+                    break
+                buf += chunk
+                if b"\r\n\r\n" in buf:
+                    break
+            return _FWTOOLS_MARK in buf.lower()
+    except OSError:
+        return False
+
+
+def _candidate_hosts(hint_ip: str = "") -> List[str]:
+    """Hosts worth probing: the hint IP first, then every address in the /24 of
+    each local interface and of the hint — deduped, hint and local hosts last so
+    the robot (if the hint is right) is checked first."""
+    seen: Dict[str, None] = {}
+    ordered: List[str] = []
+
+    def add(ip: str) -> None:
+        if ip and ip not in seen:
+            seen[ip] = None
+            ordered.append(ip)
+
+    bases = list(_local_ipv4_addresses())
+    if hint_ip:
+        add(hint_ip)
+        bases.insert(0, hint_ip)
+
+    for base in bases:
+        try:
+            net = ipaddress.ip_network(base + "/24", strict=False)
+        except ValueError:
+            continue
+        for host in net.hosts():
+            add(str(host))
+    return ordered
+
+
+def scan_subnet(hint_ip: str = "", timeout: float = 4.0,
+                port: int = DASHBOARD_PORT) -> List[Robot]:
+    """Find robots by probing the local /24(s) for the fwtools dashboard.
+
+    Works where multicast is filtered (common on prosumer routers). Returns
+    robots with an empty `sn` — the AES key is read over SSH regardless of SN,
+    so a connection does not need it."""
+    hosts = _candidate_hosts(hint_ip)
+    if not hosts:
+        return []
+    per_host = 0.5
+    found: List[Robot] = []
+    deadline = time.time() + timeout
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        futs = {pool.submit(is_fwtools_host, h, port, per_host): h for h in hosts}
+        for fut, host in list(futs.items()):
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            try:
+                if fut.result(timeout=max(remaining, 0.01)):
+                    found.append(Robot(sn="", ip=host))
+            except Exception:
+                pass
+    return found
+
+
+def discover_robots(timeout: float = 3.0, sn: str = "",
+                    hint_ip: str = "") -> List[Robot]:
+    """Find robots the robust way: multicast first (zero-config, carries the SN),
+    then — if nothing answers — a fwtools fingerprint scan of the local subnet,
+    starting at `hint_ip` (the last address we used). One of the two works on
+    essentially any home network."""
+    robots = discover(timeout=timeout, sn=sn)
+    if robots:
+        return robots
+    return scan_subnet(hint_ip=hint_ip, timeout=max(timeout + 1.0, 4.0))
