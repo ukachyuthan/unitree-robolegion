@@ -17,11 +17,12 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout, QLab
 
 from .. import config
 from ..backend import ConnectSpec
-from ..discover import Robot, discover
+from ..discover import Robot, discover_robots
 
 
 class ConnectWindow(QWidget):
     connected = Signal(object, str)      # (ConnectSpec, password)
+    setup_requested = Signal()           # open the first-run setup / doctor
     _scan_done = Signal(list)            # List[Robot]
 
     def __init__(self):
@@ -122,6 +123,10 @@ class ConnectWindow(QWidget):
 
         # Buttons
         btns = QHBoxLayout()
+        setup_b = QPushButton("Setup / check")
+        setup_b.setObjectName("ghost")
+        setup_b.clicked.connect(self.setup_requested.emit)
+        btns.addWidget(setup_b)
         btns.addStretch(1)
         quit_b = QPushButton("Quit")
         quit_b.setObjectName("ghost")
@@ -141,10 +146,11 @@ class ConnectWindow(QWidget):
     def _scan(self) -> None:
         self.scan_b.setEnabled(False)
         self.scanbar.setVisible(True)
+        hint = (self.ip.text().strip() or self._settings.get("robot_ip", "")).strip()
 
         def worker():
             try:
-                robots = discover(timeout=3.0)
+                robots = discover_robots(timeout=3.0, hint_ip=hint)
             except Exception:
                 robots = []
             self._scan_done.emit(robots)
