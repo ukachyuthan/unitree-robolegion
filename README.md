@@ -5,6 +5,20 @@ One window on your laptop to **connect and control** a Unitree Go2. Press
 shows the camera, and you drive. No IP to type, no WebRTC key to paste, SSH stays
 out of sight.
 
+> ### 🙏 Thanks
+> This app wouldn't exist without the people who did the real work. It unlocks
+> nothing and renders almost nothing on its own — it just wires their tools into
+> one window.
+> - **[RoboLegion](https://robolegion.com)** — Konstantin Severov (**legion1581**) —
+>   for `unitree_firmware_tools` (the on-robot server) and `unitree_ui` (the Control
+>   UI this app embeds: driving, LiDAR, WebRTC).
+> - **[UnLeash Lite](https://github.com/a-bissell/UnLeash-Lite)** — **Alex Bissell**
+>   — for the Go2 jailbreak that this entire workflow depends on.
+> - **Bin4ry, h0stile, and legion1581** — for the security research that made any of
+>   this possible.
+>
+> Full attribution and licenses: **[CREDITS.md](CREDITS.md)**. Thank you. 🐾
+
 ```
 ┌──────────────── Unitree RoboLegion (this laptop) ──────────────────┐
 │  Setup (first run): check deps, robot, SSH key, dashboard, camera  │
@@ -89,5 +103,10 @@ On the connect screen the app auto-scans; pick your robot (or type an IP) and pr
   strafe), **arrow keys** = turn/look. Speed slider scales everything.
 - **Camera / LiDAR**: the main view is the LiDAR/voxel map; the camera is the
   native overlay (toggle with **Camera**).
+
+## Credits
+See the **🙏 Thanks** at the top, and **[CREDITS.md](CREDITS.md)** for full
+attribution and licenses — this app is a shell over RoboLegion's tooling and
+UnLeash Lite's jailbreak.
 
 See `AGENTS.md` for the module map, the camera/H.264 details, and internals.

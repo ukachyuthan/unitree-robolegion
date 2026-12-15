@@ -153,3 +153,11 @@ when the robot is up).
   its `deploy.sh` is what "Update robot" runs.
 - `unitree_ui` provides the Control UI, the `window.__UNLEASH__` auto-connect hook,
   and WASD/arrow keyboard driving.
+
+## Credits (keep accurate)
+This app is a shell over upstream work — credit it, don't claim it. See
+**`CREDITS.md`**. In short: `unitree_firmware_tools` + `unitree_ui` are
+**RoboLegion** (Konstantin Severov / legion1581, robolegion.com); `unitree_ui` is
+MIT © 2025 Konstantin Severov. The Go2 jailbreak this all depends on is
+**UnLeash Lite** (Alex Bissell, MIT © 2025–2026). When editing this repo's docs,
+preserve those attributions and the MIT notices.
