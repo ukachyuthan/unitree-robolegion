@@ -30,10 +30,14 @@ gets the robot into the state RoboLegion and this app then build on.
 - Author: **Alex Bissell (a-bissell)** — MIT License, Copyright © 2025–2026
 - Upstream: https://github.com/a-bissell/UnLeash-Lite
 
-### `unitree_webrtc_connect` — foundational WebRTC work
-legion1581's `unitree_webrtc_connect` was foundational for the WebRTC
-data-channel implementation the Control UI uses.
-- https://github.com/legion1581/unitree_webrtc_connect
+### Foundational Go2 WebRTC reverse-engineering
+The WebRTC data-channel approach everything here relies on was pioneered by:
+- **`go2-webrtc`** — **Tamás Földi (tfoldi)** — early reverse-engineering of the
+  Go2's local WebRTC connection and signaling.
+  https://github.com/tfoldi/go2-webrtc
+- **`unitree_webrtc_connect`** — **legion1581** — foundational for the WebRTC
+  data-channel implementation the Control UI uses.
+  https://github.com/legion1581/unitree_webrtc_connect
 
 ## Security research
 The ability to do any of this responsibly rests on publicly disclosed security
