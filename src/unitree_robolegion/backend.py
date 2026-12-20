@@ -232,17 +232,17 @@ def frame_reachable(timeout: float = 4.0) -> bool:
 
 
 def launch_headset_app(spec: ConnectSpec, timeout: int = 15) -> bool:
-    """SSH into the Steam Frame and launch the VR drive app, pointed at this robot.
+    """SSH into the Steam Frame and launch the VR drive app DIRECTLY (not via Steam).
 
-    Preferred path: launch through Steam as a VR title (gamescope then presents it
-    as the scene app, with no dashboard overlay). If Steam isn't on PATH, fall back
-    to the raw launcher (detached) pointed at this robot. Returns True if the launch
-    command was accepted over SSH."""
-    steam = f'steam "steam://rungameid/{_FRAME_RUNGAMEID}" >/tmp/go2_launch.log 2>&1 &'
-    fallback = (f"setsid {_FRAME_LAUNCHER} "
-                f"--robot={spec.robot_ip} --port={_DRIVE_UDP_PORT} "
-                f">/tmp/go2vr.log 2>&1 </dev/null &")
-    remote = f"if command -v steam >/dev/null 2>&1; then {steam} else {fallback} fi"
+    Launching directly lets our app register with SteamVR/OpenXR as the scene app,
+    so the compositor presents its stereo frames. Launching it as a Steam title
+    instead nests it as a flat gamescope "game" and SteamVR just shows "waiting".
+    run_vr.sh cleans any prior instance (and its orphaned ffmpeg) before starting.
+    Launched detached so it keeps running after the SSH session closes. Returns True
+    if the launch command was accepted over SSH."""
+    remote = (f"setsid {_FRAME_LAUNCHER} "
+              f"--robot={spec.robot_ip} --port={_DRIVE_UDP_PORT} "
+              f">/tmp/go2vr.log 2>&1 </dev/null &")
     cmd = _frame_ssh_base(timeout) + [remote]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
