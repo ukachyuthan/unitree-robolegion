@@ -109,6 +109,122 @@ def fetch_sn(spec: ConnectSpec, timeout: int = 8) -> str:
     return ""
 
 
+# Motion engage/release over SSH --------------------------------------------
+#
+# The robot ships configured to stand the moment its motion controller (mcf) is
+# selected, and our robot-side `unitree-posture` service keeps it crouched at boot
+# by holding motion_switcher in "silent" mode (no mode auto-selected) unless the
+# allow-flag below is present. So to actually drive, the app engages motion on
+# connect and releases it on disconnect.
+# The session flag lives in /run (tmpfs, cleared on every boot) so a crash that
+# skips release_motion can never leave a stale flag that survives a reboot.
+_ALLOW_FLAG = "/run/unitree_allow_mcf"
+_TSCLI = "/unitree/sbin/tscli"
+# Robot-side DDS helper (installed by the unitree-posture feature). Used to send a
+# StandDown so the robot CROUCHES before we release the motion mode — releasing
+# straight from standing makes the motors go passive and the robot FALLS.
+_DDS = "/usr/local/sbin/unitree-dds.py"
+_SPORT_STANDDOWN = 1005
+
+
+def _ssh_run(spec: ConnectSpec, remote_cmd: str, timeout: int = 12) -> bool:
+    """Run a shell command on the robot over SSH (key auth). True on exit 0."""
+    cmd = _ssh_base(spec, batch=True, timeout=timeout) + [remote_cmd]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        return out.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def engage_motion(spec: ConnectSpec, timeout: int = 12) -> bool:
+    """Make the robot drivable: drop the session allow-flag (so the posture service
+    won't put it back down) and select the mcf motion mode. The robot STANDS UP as
+    a result. Crucially this does NOT disable silent mode — an explicit `select`
+    engages motion even with silent on — so if the app dies without releasing, the
+    next power-on still stays crouched. Returns True if the SSH command succeeded."""
+    cmd = f"touch {_ALLOW_FLAG}; {_TSCLI} select mcf"
+    return _ssh_run(spec, cmd, timeout=timeout)
+
+
+def release_motion(spec: ConnectSpec, timeout: int = 14) -> bool:
+    """Put the robot back to the safe idle state GENTLY. The robot is usually standing
+    when we get here, so order matters:
+
+      1. StandDown (sport 1005) — mcf lowers the robot to a crouch while still engaged.
+      2. wait for it to settle.
+      3. stopservice mcf — motors relax from the crouch (a gentle rest on the ground).
+      4. setsilent 1 + clear the session flag so the next power-on stays down.
+
+    We deliberately do NOT use `tscli release 1`: motion_switcher's Release runs
+    `basic_demarcate Start_Move_zero_position`, which splays the legs to a zero pose
+    (the "played out on the ground" look). `stopservice mcf` from a crouch is the
+    gentle path (the same one the robot-side posture service uses). Returns True on
+    SSH success."""
+    crouch = (f"[ -f {_DDS} ] && /usr/bin/python3 {_DDS} sport {_SPORT_STANDDOWN} 2>/dev/null; "
+              f"sleep 3")
+    cmd = (f"{crouch}; /unitree/sbin/mscli stopservice mcf; "
+           f"{_TSCLI} setsilent 1; rm -f {_ALLOW_FLAG}")
+    return _ssh_run(spec, cmd, timeout=timeout)
+
+
+# VR control (Steam Frame headset) ------------------------------------------
+#
+# "VR control" drives the robot from the Valve Steam Frame: the robot's camera is
+# streamed into the headset, head yaw steers, and the controller triggers drive.
+# The headset app (go2-vr-drive) talks to a small UDP->DDS "drive bridge" running
+# on the robot (systemd unit below, UDP :9000). Pressing the VR button engages
+# motion, makes sure that bridge is up, and SSH-launches the headset app on the
+# Frame pointed back at this robot. Everything goes through this app — the user
+# never has to touch the headset's shell.
+_DRIVE_BRIDGE_UNIT = "go2-drive-bridge.service"
+_DRIVE_UDP_PORT = int(os.environ.get("GO2_DRIVE_PORT", "9000"))
+# The Frame is a separate SteamOS device on the same WiFi. Host/user/launcher are
+# env-overridable so a different headset or install path needs no code change.
+# (Its stale ssh-config 'Host frame' points at an old subnet; default to mDNS.)
+_FRAME_HOST = os.environ.get("GO2_FRAME_HOST", "frame.local")
+_FRAME_USER = os.environ.get("GO2_FRAME_USER", "steamos")
+# Launcher installed on the Frame by headset/deploy_frame.sh — it sets up the
+# OpenXR/graphics environment and execs the exported Godot binary, passing through
+# the --robot/--port args we hand it.
+_FRAME_LAUNCHER = os.environ.get("GO2_FRAME_LAUNCHER", "~/go2-vr-drive/run_vr.sh")
+
+
+def ensure_drive_bridge(spec: ConnectSpec, timeout: int = 12) -> bool:
+    """Make sure the robot-side UDP drive bridge is running. It's a systemd unit
+    (deployed with the VR feature), so this is a no-op restart if it's already up.
+    Returns True on SSH success."""
+    cmd = (f"systemctl is-active --quiet {_DRIVE_BRIDGE_UNIT} "
+           f"|| systemctl restart {_DRIVE_BRIDGE_UNIT}")
+    return _ssh_run(spec, cmd, timeout=timeout)
+
+
+def _frame_ssh_base(timeout: int) -> List[str]:
+    return ["ssh", "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", f"ConnectTimeout={timeout}", f"{_FRAME_USER}@{_FRAME_HOST}"]
+
+
+def frame_reachable(timeout: float = 4.0) -> bool:
+    """True if the headset's SSH port answers (so we can launch the app on it)."""
+    return reachable(_FRAME_HOST, 22, timeout=timeout)
+
+
+def launch_headset_app(spec: ConnectSpec, timeout: int = 15) -> bool:
+    """SSH into the Steam Frame and launch the VR drive app, pointed at this robot.
+    Launched detached (setsid + background) so it keeps running after the SSH
+    session closes. Returns True if the launch command was accepted."""
+    remote = (f"setsid {_FRAME_LAUNCHER} "
+              f"--robot={spec.robot_ip} --port={_DRIVE_UDP_PORT} "
+              f">/tmp/go2vr.log 2>&1 </dev/null &")
+    cmd = _frame_ssh_base(timeout) + [remote]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
+        return out.returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
 def control_ui_url(spec: ConnectSpec, timeout: float = 3.0) -> Optional[str]:
     """If the dashboard is already up, return the Control-UI URL to embed."""
     for port in spec.dashboard_ports:
