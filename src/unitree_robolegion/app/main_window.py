@@ -12,8 +12,9 @@ import json
 import threading
 
 from PySide6.QtCore import QUrl, Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
-                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
+                               QMessageBox, QPlainTextEdit, QPushButton, QStackedWidget,
+                               QVBoxLayout, QWidget)
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -77,6 +78,30 @@ class MainWindow(QWidget):
         self.dash_b.setObjectName("ghost")
         self.dash_b.clicked.connect(self._load_full_dashboard)
         self.dash_b.setEnabled(False)
+        # VR drive setup (applied to the robot before the headset launches).
+        self.avoid_cb = QCheckBox("Obstacle avoidance")
+        self.avoid_cb.setChecked(True)   # ON by default
+        self.avoid_cb.setToolTip("Enable the robot's obstacle avoidance while driving in VR.")
+        bl.addWidget(self.avoid_cb)
+
+        bl.addWidget(QLabel("Speed"))
+        self.speed_spin = QDoubleSpinBox()
+        self.speed_spin.setRange(0.1, 1.2)
+        self.speed_spin.setSingleStep(0.1)
+        self.speed_spin.setValue(0.6)      # m/s forward cap
+        self.speed_spin.setSuffix(" m/s")
+        self.speed_spin.setToolTip("Max forward speed (reverse is 70% of this).")
+        bl.addWidget(self.speed_spin)
+
+        bl.addWidget(QLabel("Turn"))
+        self.turn_spin = QDoubleSpinBox()
+        self.turn_spin.setRange(0.2, 2.0)
+        self.turn_spin.setSingleStep(0.1)
+        self.turn_spin.setValue(1.0)       # rad/s yaw cap
+        self.turn_spin.setSuffix(" rad/s")
+        self.turn_spin.setToolTip("Max turn rate from head yaw.")
+        bl.addWidget(self.turn_spin)
+
         self.vr_b = QPushButton("VR control")
         self.vr_b.setObjectName("ghost")
         self.vr_b.clicked.connect(self._start_vr)
@@ -259,24 +284,26 @@ class MainWindow(QWidget):
 
     # --- VR control (Steam Frame headset) ----------------------------------
     def _start_vr(self) -> None:
-        """Drive from the headset. Engages motion, makes sure the robot's UDP drive
-        bridge is up, then SSH-launches the VR app on the Frame pointed at this
-        robot. All the robot/headset plumbing happens here so the user just taps
-        the button and puts the headset on."""
+        """Apply the drive setup (speeds + obstacle avoidance) to the robot, make
+        sure the drive bridge is up, and launch the VR app on the Frame. The robot
+        does NOT stand here — you engage it from the headset with B once you're in
+        VR. Settings are read on the GUI thread and handed to the worker."""
+        fwd = self.speed_spin.value()
+        cfg = {
+            "max_fwd": fwd,
+            "max_back": round(fwd * 0.7, 2),
+            "max_lat": 0.4,
+            "max_yaw": self.turn_spin.value(),
+            "avoid": self.avoid_cb.isChecked(),
+        }
         self.vr_b.setEnabled(False)
         self.status.setText("Starting VR control…")
-        self._append_log("VR control: engaging motion and launching the headset app…")
-        threading.Thread(target=self._vr_worker, daemon=True,
+        self._append_log("VR control: applying drive settings and launching the headset app…")
+        threading.Thread(target=self._vr_worker, args=(cfg,), daemon=True,
                          name="unleash-vr").start()
 
-    def _vr_worker(self) -> None:
+    def _vr_worker(self, cfg: dict) -> None:
         try:
-            if not backend.engage_motion(self.spec):
-                self._log_sig.emit("  • Couldn't engage motion over SSH; the robot may "
-                                   "not drive. Check SSH key auth to the robot.")
-            else:
-                self._log_sig.emit("  ✓ Motion engaged.")
-
             if backend.ensure_drive_bridge(self.spec):
                 self._log_sig.emit("  ✓ Drive bridge is running on the robot (UDP).")
             else:
@@ -285,6 +312,13 @@ class MainWindow(QWidget):
                     "Deploy the VR feature (go2-vr-drive robot/deploy.sh) first, "
                     "then try again.")
                 return
+
+            if backend.push_drive_config(self.spec, cfg):
+                self._log_sig.emit(
+                    "  ✓ Applied: speed %.1f m/s, turn %.1f rad/s, obstacle avoidance %s."
+                    % (cfg["max_fwd"], cfg["max_yaw"], "on" if cfg["avoid"] else "off"))
+            else:
+                self._log_sig.emit("  • Couldn't push drive settings (robot UDP unreachable?).")
 
             if not backend.frame_reachable():
                 self._vr_done_sig.emit(
@@ -297,13 +331,14 @@ class MainWindow(QWidget):
             if backend.launch_headset_app(self.spec):
                 self._vr_done_sig.emit(
                     True, "VR control started. Put the headset on — the robot's "
-                    "camera should appear.\n\nLeft trigger accelerates, right trigger "
-                    "reverses, turn your head to steer, and press B on the right "
-                    "controller to engage.")
+                    "camera should appear.\n\nPress B (right controller) to stand the "
+                    "robot and start driving: left trigger = forward, right trigger = "
+                    "reverse, turn your head to steer. B again sits it. Left B toggles "
+                    "passthrough.")
             else:
                 self._vr_done_sig.emit(
-                    False, "The headset app didn't launch. Check /tmp/go2vr.log on "
-                    "the Frame.")
+                    False, "The headset app didn't launch. Check that the Frame is on "
+                    "and the Go2 VR Drive shortcut is installed.")
         except Exception as e:  # noqa: BLE001
             self._vr_done_sig.emit(False, f"{type(e).__name__}: {e}")
 

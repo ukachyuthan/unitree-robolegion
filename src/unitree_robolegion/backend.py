@@ -205,6 +205,21 @@ def ensure_drive_bridge(spec: ConnectSpec, timeout: int = 12) -> bool:
     return _ssh_run(spec, cmd, timeout=timeout)
 
 
+def push_drive_config(spec: ConnectSpec, cfg: dict) -> bool:
+    """Send drive settings (speed limits + obstacle avoidance) to the robot's drive
+    bridge over UDP, so they're applied before the VR drive starts. Best-effort
+    (UDP, no ack). cfg keys: max_fwd, max_back, max_lat, max_yaw, avoid (bool)."""
+    try:
+        payload = dict(cfg)
+        payload["cmd"] = "config"
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.sendto(json.dumps(payload).encode("utf-8"), (spec.robot_ip, _DRIVE_UDP_PORT))
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
 def _frame_ssh_base(timeout: int) -> List[str]:
     return ["ssh", "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=accept-new",
