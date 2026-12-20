@@ -236,11 +236,16 @@ def launch_headset_app(spec: ConnectSpec, timeout: int = 25) -> bool:
     cleanly when launched from the Steam library. Any prior instance is killed first
     so Steam does a FRESH launch instead of a "Resume game" that sits on "waiting".
     Detached. Returns True if the launch command was accepted over SSH."""
-    kill = ("pkill -9 -x go2vrdrive 2>/dev/null; "
-            "pkill -9 -f 'ffmpeg.*23400' 2>/dev/null; sleep 3")
-    launch = (f'steam "steam://rungameid/{_FRAME_RUNGAMEID}" '
-              f">/tmp/go2_launch.log 2>&1 &")
-    remote = f"{kill}; {launch}"
+    # Kill only by exact process name (-x). Do NOT `pkill -f` a pattern that also
+    # appears in this very command line — it matches the remote shell itself and
+    # kills the ssh session (ssh then returns 255 -> "couldn't launch"). ffmpeg is
+    # cleaned by run_vr.sh on the fresh start anyway. Killing go2vrdrive makes Steam
+    # see the title as stopped, so rungameid does a FRESH launch (not "Resume").
+    # End with `echo; exit 0`: a bare trailing `&` also makes ssh return 255.
+    kill = "pkill -9 -x go2vrdrive 2>/dev/null; sleep 3"
+    launch = (f'setsid steam "steam://rungameid/{_FRAME_RUNGAMEID}" '
+              f">/tmp/go2_launch.log 2>&1 </dev/null &")
+    remote = f"{kill}; {launch} echo launched; exit 0"
     cmd = _frame_ssh_base(timeout) + [remote]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
