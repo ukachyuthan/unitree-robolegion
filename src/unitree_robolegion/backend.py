@@ -188,6 +188,12 @@ _FRAME_USER = os.environ.get("GO2_FRAME_USER", "steamos")
 # OpenXR/graphics environment and execs the exported Godot binary, passing through
 # the --robot/--port args we hand it.
 _FRAME_LAUNCHER = os.environ.get("GO2_FRAME_LAUNCHER", "~/go2-vr-drive/run_vr.sh")
+# The app is registered on the Frame as a Non-Steam VR title so Steam/gamescope
+# present it as the scene app (no dashboard overlay in the way). Launching through
+# Steam is the clean path; this is the shortcut's rungameid (see headset/steam/).
+# The robot IP/port are baked into the shortcut's launch options, so the URL path
+# assumes the usual robot; the raw-launcher fallback passes the current IP.
+_FRAME_RUNGAMEID = os.environ.get("GO2_FRAME_RUNGAMEID", "16866457113977683968")
 
 
 def ensure_drive_bridge(spec: ConnectSpec, timeout: int = 12) -> bool:
@@ -212,11 +218,16 @@ def frame_reachable(timeout: float = 4.0) -> bool:
 
 def launch_headset_app(spec: ConnectSpec, timeout: int = 15) -> bool:
     """SSH into the Steam Frame and launch the VR drive app, pointed at this robot.
-    Launched detached (setsid + background) so it keeps running after the SSH
-    session closes. Returns True if the launch command was accepted."""
-    remote = (f"setsid {_FRAME_LAUNCHER} "
-              f"--robot={spec.robot_ip} --port={_DRIVE_UDP_PORT} "
-              f">/tmp/go2vr.log 2>&1 </dev/null &")
+
+    Preferred path: launch through Steam as a VR title (gamescope then presents it
+    as the scene app, with no dashboard overlay). If Steam isn't on PATH, fall back
+    to the raw launcher (detached) pointed at this robot. Returns True if the launch
+    command was accepted over SSH."""
+    steam = f'steam "steam://rungameid/{_FRAME_RUNGAMEID}" >/tmp/go2_launch.log 2>&1 &'
+    fallback = (f"setsid {_FRAME_LAUNCHER} "
+                f"--robot={spec.robot_ip} --port={_DRIVE_UDP_PORT} "
+                f">/tmp/go2vr.log 2>&1 </dev/null &")
+    remote = f"if command -v steam >/dev/null 2>&1; then {steam} else {fallback} fi"
     cmd = _frame_ssh_base(timeout) + [remote]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5)
