@@ -20,6 +20,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from .. import backend
 from ..backend import ConnectSpec, Deployer
 from .camera_overlay import CameraOverlay
+from .policy_panel import PolicyPanel
 
 
 class MainWindow(QWidget):
@@ -78,12 +79,23 @@ class MainWindow(QWidget):
         self.update_b = QPushButton("Update robot")
         self.update_b.setObjectName("ghost")
         self.update_b.clicked.connect(self._update_robot)
-        for b in (self.controls_b, self.cam_b, self.dash_b, self.update_b):
+        # our own walking policy (runs on the robot as the go2-policy service; this is its remote + dashboard)
+        self.policy_b = QPushButton("r24 policy")
+        self.policy_b.setObjectName("ghost")
+        self.policy_b.setCheckable(True)
+        self.policy_b.clicked.connect(self._toggle_policy)
+        for b in (self.controls_b, self.cam_b, self.dash_b, self.update_b, self.policy_b):
             bl.addWidget(b)
         root.addWidget(bar)
 
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget()
-        root.addWidget(self.stack, 1)
+        body.addWidget(self.stack, 1)
+        self.policy = PolicyPanel(self, self.spec)
+        self.policy.hide()
+        body.addWidget(self.policy)
+        root.addLayout(body, 1)
 
         # Page 0: progress + log
         prog = QWidget()
@@ -214,6 +226,13 @@ class MainWindow(QWidget):
             self.cam_b.setChecked(True)
             self.camera.show_stream()
 
+    def _toggle_policy(self, checked: bool) -> None:
+        self.policy.setVisible(checked)
+        if checked:
+            self.policy.start()
+        if self.camera.isVisible():
+            self.camera._reposition()
+
     def _toggle_camera(self, checked: bool) -> None:
         if checked:
             self.camera.show_stream()
@@ -308,8 +327,16 @@ class MainWindow(QWidget):
         # rather than blocking the UI on SSH, or getting killed as a daemon.
         spec = getattr(self, "spec", None)
         if spec:
-            threading.Thread(target=self._release_motion_quietly, args=(spec,),
-                             daemon=False, name="unleash-release").start()
+            policy = getattr(self, "policy", None)
+
+            def leave():
+                if policy is not None:  # our policy owns the motors: E-STOP + stop the service first
+                    try:
+                        policy.shutdown()
+                    except Exception:  # noqa: BLE001 - best-effort on shutdown
+                        pass
+                self._release_motion_quietly(spec)
+            threading.Thread(target=leave, daemon=False, name="unleash-release").start()
         super().closeEvent(event)
 
     @staticmethod

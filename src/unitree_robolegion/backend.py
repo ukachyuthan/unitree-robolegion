@@ -273,3 +273,32 @@ class Deployer:
 
     def cancel(self) -> None:
         self.cancelled = True
+
+
+# Our walking policy (unitree-locomotion repo) --------------------------------
+#
+# The policy runs ON THE ROBOT as the `go2-policy` systemd service (installed, not
+# enabled, by unitree-locomotion/deploy/robot/deploy_robot.sh). The app only
+# starts/stops it here and talks to it over UDP :9100 (app/policy_panel.py). The
+# service does the hand-over with mcf itself (StandDown -> stopservice mcf), so
+# nothing here touches the motion stack.
+POLICY_UNIT = "go2-policy"
+POLICY_PORT = 9100
+
+
+def policy_installed(spec: ConnectSpec, timeout: int = 8) -> bool:
+    return _ssh_run(spec, f"test -f /etc/systemd/system/{POLICY_UNIT}.service", timeout=timeout)
+
+
+def policy_start(spec: ConnectSpec, timeout: int = 10) -> bool:
+    return _ssh_run(spec, f"systemctl start {POLICY_UNIT}", timeout=timeout)
+
+
+def policy_stop(spec: ConnectSpec, timeout: int = 35) -> bool:
+    # SIGINT (the unit's KillSignal): if the service owns the motors it damps them until the robot lies (<= 4 s), then
+    # hands back to Unitree (mcf selected -> the robot stands, go2-drive-bridge restarted). ExecStopPost is the backstop.
+    return _ssh_run(spec, f"systemctl stop {POLICY_UNIT}", timeout=timeout)
+
+
+def policy_active(spec: ConnectSpec, timeout: int = 8) -> bool:
+    return _ssh_run(spec, f"systemctl is-active --quiet {POLICY_UNIT}", timeout=timeout)
