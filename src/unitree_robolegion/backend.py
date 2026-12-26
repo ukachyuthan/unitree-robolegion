@@ -53,8 +53,8 @@ class ConnectSpec:
     @property
     def rtsp_url(self) -> str:
         """The robot's H.264 camera stream. QtWebEngine can't decode H.264, so
-        the Control UI's in-page video stays blank; QtMultimedia's FFmpeg backend
-        can, so RoboLegion plays this stream in a native overlay instead."""
+        the Control UI's in-page video stays blank; RoboLegion decodes this stream
+        itself (PyAV) and shows it in a native overlay instead."""
         return f"rtsp://{self.robot_ip}:{self.rtsp_port}{self.camera_path}"
 
 

@@ -12,6 +12,8 @@ dependencies = [
     "PySide6>=6.7",
     "PySide6-Addons>=6.7",  # QtWebEngine
     "PyYAML",
+    "av>=12",  # camera: RTSP over TCP + H.264 decode
+    "numpy",
 ]
 
 [project.scripts]

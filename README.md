@@ -31,7 +31,7 @@ out of sight.
 │         │                                                          │
 │         ▼  inject { ip, sn, aesKey, autoConnect }                  │
 │  embedded Control UI ◀─ QtWebEngine ─ http://<robot>:8080/control-ui/ │
-│  native camera  ◀─ QtMultimedia (FFmpeg) ─ rtsp://<robot>:8551/video  │
+│  native camera  ◀─ PyAV (RTSP over TCP) ── rtsp://<robot>:8551/video  │
 │         │                                                          │
 │         └─ toolbar: Controls · Camera · Full dashboard · Update robot │
 └────────────────────────────────────────────────────────────────────┘
@@ -50,8 +50,8 @@ You only deal with **settings and controls**. Everything else is automatic.
    auto-connects (driving, LiDAR/voxel map, WASD + arrow-key keyboard control).
 4. **Camera** — the Go2 streams **H.264**, which the bundled QtWebEngine can't
    decode, so the in-page video stays blank. RoboLegion instead plays the robot's
-   **RTSP** camera in a native overlay (QtMultimedia's FFmpeg backend *does*
-   decode H.264). It pops up top-right on connect; drag it, resize it, or toggle it
+   **RTSP** camera in a native overlay (decoded with PyAV, over TCP so
+   WiFi packet loss doesn't smear the picture). It pops up top-right on connect; drag it, resize it, or toggle it
    with the **Camera** button.
 5. **Update robot** (optional) — a toolbar button runs `deploy.sh` over SSH to push
    a newer `unitree_firmware_tools` build. The only action that might need a
@@ -60,8 +60,7 @@ You only deal with **settings and controls**. Everything else is automatic.
 ## Prerequisites
 **This laptop**
 - Python **3.10+** with **PySide6 ≥ 6.6** including **pyside6-addons** — this
-  provides QtWebEngine (Control UI) *and* QtMultimedia + the FFmpeg plugin (camera).
-  Plus `pyyaml`.
+  provides QtWebEngine (Control UI). Plus `av` (PyAV, camera), `numpy` and `pyyaml`.
   The launcher auto-finds the `unitree-robolegion` or `kineticai-humanoid` conda
   env; override with `ROBOLEGION_PYTHON=/path/to/python`.
 - **OpenSSH client** (`ssh`; `ssh-copy-id` for one-click key setup).

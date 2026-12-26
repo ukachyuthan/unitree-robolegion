@@ -3,22 +3,89 @@
 Why this exists: the Go2 front camera streams H.264 over WebRTC, but the
 QtWebEngine build bundled with PySide6 ships without the proprietary H.264
 decoder — so the Control UI's in-page camera bubble negotiates the track but
-renders nothing. QtMultimedia's FFmpeg backend *does* decode H.264, so we play
-the robot's RTSP mirror (go2_videohub_rtsp_server, rtsp://<ip>:8551/video) in a
-native QVideoWidget floated over the web view. The web view keeps driving and
-the LiDAR/voxel map; this gives you the picture.
+renders nothing. So we decode the robot's RTSP mirror
+(go2_videohub_rtsp_server, rtsp://<ip>:8551/video) ourselves and float the
+picture over the web view. The web view keeps driving and the LiDAR/voxel map.
 
-A QVideoWidget is a native-window surface, so raising it stacks it above the
-QWebEngineView (also native) reliably on X11 — a normal painted widget would be
-hidden behind the web view's surface.
+PyAV rather than QMediaPlayer: Qt 6.7 always asks for RTP over UDP and has no
+option for it, and every packet lost on WiFi smears the picture until the next
+keyframe. RTP over TCP resends lost packets.
+
+The overlay is a native window so that it stacks above the QWebEngineView (also
+native) on X11.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QPoint, QUrl, QTimer, Signal
+import threading
+
+from PySide6.QtCore import Qt, QPoint, QRect, QTimer, Signal
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
-from PySide6.QtMultimedia import QMediaPlayer
-from PySide6.QtMultimediaWidgets import QVideoWidget
+
+
+class _Stream(threading.Thread):
+    """Decodes one RTSP session. Keeps only the newest frame, so a slow UI never builds up delay."""
+
+    def __init__(self, url: str, on_frame, on_end):
+        super().__init__(daemon=True, name="camera-rtsp")
+        self._url, self._on_frame, self._on_end = url, on_frame, on_end
+        self._halt = threading.Event()
+        self._lock = threading.Lock()
+        self._latest: QImage | None = None
+
+    def halt(self) -> None:
+        self._halt.set()
+
+    def take(self) -> QImage | None:
+        with self._lock:
+            img, self._latest = self._latest, None
+        return img
+
+    def run(self) -> None:
+        why = "stream ended"
+        try:
+            import av
+            with av.open(self._url, timeout=(5.0, 3.0), options={
+                    "rtsp_transport": "tcp", "fflags": "nobuffer", "flags": "low_delay"}) as c:
+                for f in c.decode(video=0):
+                    if self._halt.is_set():
+                        break
+                    a = f.to_ndarray(format="rgb24")
+                    img = QImage(a.data, f.width, f.height, a.strides[0], QImage.Format_RGB888).copy()
+                    with self._lock:
+                        fresh, self._latest = self._latest is None, img
+                    if fresh:  # otherwise the UI has a wake-up pending already
+                        self._on_frame()
+        except Exception as e:  # any failure = show it and let the overlay retry
+            why = str(e) or type(e).__name__
+        if not self._halt.is_set():
+            try:
+                self._on_end(self, why)
+            except RuntimeError:  # overlay already destroyed (app closing)
+                pass
+
+
+class _Picture(QWidget):
+    """Paints the newest frame, letterboxed."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self._img: QImage | None = None
+
+    def show_image(self, img: QImage | None) -> None:
+        self._img = img
+        self.update()
+
+    def paintEvent(self, _e):  # noqa: N802
+        p = QPainter(self)
+        p.fillRect(self.rect(), Qt.black)
+        if self._img is not None:
+            size = self._img.size().scaled(self.size(), Qt.KeepAspectRatio)
+            box = QRect(0, 0, size.width(), size.height())
+            box.moveCenter(self.rect().center())
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(box, self._img)
 
 
 class CameraOverlay(QFrame):
@@ -27,6 +94,8 @@ class CameraOverlay(QFrame):
     stops the player to match."""
 
     closed = Signal()
+    _frame = Signal()
+    _ended = Signal(object, str)
 
     SMALL = (420, 266)
     LARGE = (760, 470)
@@ -81,8 +150,7 @@ class CameraOverlay(QFrame):
         self._header = header
         root.addWidget(header)
 
-        self.video = QVideoWidget(self)
-        self.video.setStyleSheet("background:#000;")
+        self.video = _Picture(self)
         root.addWidget(self.video, 1)
 
         self.status = QLabel("Connecting to camera…", self.video)
@@ -90,10 +158,10 @@ class CameraOverlay(QFrame):
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
-        self.player = QMediaPlayer(self)
-        self.player.setVideoOutput(self.video)
-        self.player.errorOccurred.connect(self._on_error)
-        self.player.mediaStatusChanged.connect(self._on_status)
+        # emitted from the stream thread, delivered on the UI thread
+        self._stream: _Stream | None = None
+        self._frame.connect(self._show_frame, Qt.QueuedConnection)
+        self._ended.connect(self._on_ended, Qt.QueuedConnection)
 
         self.resize(*self.SMALL)
         self.hide()
@@ -121,36 +189,36 @@ class CameraOverlay(QFrame):
 
     # --- player lifecycle --------------------------------------------------
     def _start(self) -> None:
+        self._stop()
         self.status.setText("Connecting to camera…")
         self.status.setVisible(True)
-        self.player.setSource(QUrl(self._url))
-        self.player.play()
+        self._stream = _Stream(self._url, self._frame.emit, self._ended.emit)
+        self._stream.start()
 
     def _stop(self) -> None:
         self._retry.stop()
-        self.player.stop()
-        self.player.setSource(QUrl())
+        if self._stream is not None:
+            self._stream.halt()  # exits at its next frame, or its 3 s read timeout
+            self._stream = None
+        self.video.show_image(None)
 
     def _restart(self) -> None:
         if self.isVisible():
-            self.player.setSource(QUrl())
             self._start()
 
-    def _on_status(self, st) -> None:
-        if st in (QMediaPlayer.MediaStatus.BufferedMedia,
-                  QMediaPlayer.MediaStatus.BufferingMedia):
+    def _show_frame(self) -> None:
+        img = self._stream.take() if self._stream is not None else None
+        if img is not None:
             self.status.setVisible(False)
-        elif st == QMediaPlayer.MediaStatus.EndOfMedia and self.isVisible():
-            # RTSP dropped — retry shortly.
-            self._retry.start(1500)
+            self.video.show_image(img)
 
-    def _on_error(self, err, msg: str) -> None:
-        if err == QMediaPlayer.Error.NoError:
+    def _on_ended(self, stream, why: str) -> None:
+        if stream is not self._stream or not self.isVisible():
             return
-        self.status.setText(f"Camera stream error — retrying…\n{msg}")
+        self.video.show_image(None)
+        self.status.setText(f"Camera stream lost — retrying…\n{why}")
         self.status.setVisible(True)
-        if self.isVisible():
-            self._retry.start(2000)
+        self._retry.start(1500)
 
     # --- geometry / drag ---------------------------------------------------
     def _toggle_size(self) -> None:

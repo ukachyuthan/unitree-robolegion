@@ -1,6 +1,6 @@
 # AGENTS.md — unitree-robolegion
 
-A desktop app (PySide6 + QtWebEngine + QtMultimedia) that connects to a Unitree
+A desktop app (PySide6 + QtWebEngine + PyAV) that connects to a Unitree
 Go2 and drives it in **one window**. Goal: **press Connect → it finds the robot,
 brings up the Control UI, shows the camera, and you only deal with settings +
 controls.** SSH/deploy/keys stay hidden.
@@ -45,9 +45,10 @@ Control UI's in-page camera negotiates the track but renders nothing; **driving
 works because the data channel is codec-independent.**
 
 Fix (`app/camera_overlay.py`): play the robot's **RTSP H.264 mirror**
-(`go2_videohub_rtsp_server`, `rtsp://<ip>:8551/video`) in a native `QVideoWidget`.
-QtMultimedia uses a **separate FFmpeg backend that _does_ decode H.264** (only
-QtWebEngine's internal codecs are stripped). The overlay:
+(`go2_videohub_rtsp_server`, `rtsp://<ip>:8551/video`) in a native overlay,
+decoded with **PyAV over RTSP/TCP** in a thread. Not `QMediaPlayer`: Qt 6.7 always
+uses RTP over UDP (no option, `?tcp` is ignored) and lost packets smear the picture.
+The overlay:
 - is a native window (`WA_NativeWindow`) + `raise_()` so it stacks **above** the
   QWebEngineView surface (a plain painted widget would hide behind it on X11);
 - auto-shows top-right on connect, is draggable, has a size toggle, auto-retries
@@ -63,7 +64,7 @@ side-by-side split (web view + camera) instead of an overlay.
 Shown automatically on first run (no `~/.config/unitree-robolegion/config.yaml`
 yet), from the connect screen's **Setup / check** button, or `… setup`.
 - `diagnostics.run_checks(spec)` → a `Report` of `Check(name, ok, detail, fix,
-  action)` covering: PySide6+QtWebEngine, QtMultimedia+FFmpeg plugin, ssh &
+  action)` covering: PySide6+QtWebEngine, PyAV H.264 decoder, ssh &
   ssh-copy-id, robot reachable, **SSH key auth**, Control UI dashboard, AES key,
   serial number, RTSP camera. Headless: `… doctor [IP]`.
 - The one automated fix: **Set up SSH key** → `diagnostics.setup_ssh_key()` runs
@@ -76,7 +77,7 @@ yet), from the connect screen's **Setup / check** button, or `… setup`.
 ## Prerequisites
 **On this laptop**
 - Python **3.10+** with **PySide6 ≥ 6.6** incl. **pyside6-addons** (provides
-  QtWebEngine *and* QtMultimedia + the FFmpeg media plugin — the camera needs it).
+  QtWebEngine), and `av` (PyAV) + `numpy` for the camera.
   Here: `~/miniconda3/envs/kineticai-humanoid/bin/python` (PySide6 6.7.3). The
   launcher auto-finds the `unitree-robolegion` or `kineticai-humanoid` conda env;
   override with `ROBOLEGION_PYTHON`. `pyyaml` for config.

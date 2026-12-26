@@ -61,27 +61,12 @@ def _check_qt() -> List[Check]:
         out.append(Check("PySide6 + QtWebEngine", False, str(e),
                          fix="pip install 'PySide6>=6.6' (QtWebEngine ships in pyside6-addons)."))
     try:
-        from PySide6.QtMultimediaWidgets import QVideoWidget  # noqa: F401
-        from PySide6.QtMultimedia import QMediaPlayer  # noqa: F401
-        has_ffmpeg = _ffmpeg_plugin_present()
-        out.append(Check(
-            "QtMultimedia (H.264 camera)", has_ffmpeg,
-            "FFmpeg backend present — RTSP H.264 camera will decode."
-            if has_ffmpeg else "FFmpeg multimedia plugin not found.",
-            fix="" if has_ffmpeg else "Install pyside6-addons so the FFmpeg media plugin is present."))
+        import av
+        av.codec.Codec("h264", "r")
+        out.append(Check("PyAV (H.264 camera)", True, "RTSP H.264 camera will decode."))
     except Exception as e:  # noqa: BLE001
-        out.append(Check("QtMultimedia (H.264 camera)", False, str(e),
-                         fix="pip install pyside6-addons (provides QtMultimedia + the FFmpeg plugin)."))
+        out.append(Check("PyAV (H.264 camera)", False, str(e), fix="pip install av"))
     return out
-
-
-def _ffmpeg_plugin_present() -> bool:
-    try:
-        import PySide6
-        base = Path(PySide6.__file__).parent / "Qt" / "plugins" / "multimedia"
-        return base.exists() and any("ffmpeg" in p.name for p in base.iterdir())
-    except Exception:  # noqa: BLE001
-        return False
 
 
 def _check_tools() -> List[Check]:
